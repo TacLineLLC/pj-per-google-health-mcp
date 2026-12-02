@@ -37,7 +37,8 @@ sandboxes without it.
    node dist/index.js auth --manual
    ```
    Copy `refresh_token` from `~/.google-health-mcp/tokens.json`, then delete that file.
-2. In Arc Relay, add a stdio (Docker) server built from this repo, with encrypted env vars
+2. In Arc Relay, add a stdio (Docker) server built from this repo's `Dockerfile` (Node 22, runs as the
+   unprivileged `node` user, no secrets in the image), with encrypted env vars
    `GOOGLE_HEALTH_CLIENT_ID`, `GOOGLE_HEALTH_CLIENT_SECRET`, `GOOGLE_HEALTH_REDIRECT_URI` and
    `GOOGLE_HEALTH_REFRESH_TOKEN`. Do not set `GOOGLE_HEALTH_SCOPES`, so only read-only scopes apply.
 3. Move the Google OAuth app to **In production**. In Testing, Google expires refresh tokens after
