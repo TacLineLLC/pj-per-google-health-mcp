@@ -24,7 +24,9 @@ export function getConfig(options: ConfigOptions = {}): GoogleHealthConfig {
   const redirectUri = value("GOOGLE_HEALTH_REDIRECT_URI");
   const tokenPath = value("GOOGLE_HEALTH_TOKEN_PATH") ?? join(homeDir, ".google-health-mcp", "tokens.json");
   const cachePath = value("GOOGLE_HEALTH_CACHE_PATH") ?? join(homeDir, ".google-health-mcp", "cache.sqlite");
-  const apiBaseUrl = value("GOOGLE_HEALTH_API_BASE_URL") ?? GOOGLE_HEALTH_API_BASE_URL;
+  // Fork: the API host is fixed. Upstream let GOOGLE_HEALTH_API_BASE_URL (env or local config)
+  // redirect every request, Bearer token included, to any host.
+  const apiBaseUrl = GOOGLE_HEALTH_API_BASE_URL;
   const scopes = (value("GOOGLE_HEALTH_SCOPES")?.split(/[ ,]+/).filter(Boolean)) ?? DEFAULT_SCOPES;
   const privacyMode = parsePrivacyMode(value("GOOGLE_HEALTH_PRIVACY_MODE"));
   const cacheEnabled = parseBool(value("GOOGLE_HEALTH_CACHE"), false);

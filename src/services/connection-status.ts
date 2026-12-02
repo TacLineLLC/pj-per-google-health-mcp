@@ -1,3 +1,4 @@
+import { envRefreshTokenSeed } from "./token-store.js";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -199,7 +200,11 @@ async function inspectToken(path: string, nowSeconds: number, mode: "full" | "me
     };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { path, exists: false, readable: false };
+    if (code === "ENOENT") {
+      // Fork: report a refresh token supplied by environment (see envRefreshTokenSeed) as usable.
+      if (envRefreshTokenSeed()) return { path, exists: true, readable: true, has_refresh_token: true, expired: true };
+      return { path, exists: false, readable: false };
+    }
     return { path, exists: true, readable: false, error: (error as Error).message };
   }
 }

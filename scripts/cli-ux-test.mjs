@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -368,54 +367,8 @@ try {
     expires_at: Math.floor(Date.now() / 1000) + 3600,
     scope: DEFAULT_SCOPES.join(' ')
   }), { mode: 0o600 });
-  const liveServer = createServer((req, res) => {
-    assert.equal(req.headers.authorization, 'Bearer live-access-token');
-    if (req.url === '/v4/users/me/identity') {
-      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({ userId: 'redacted-user' }));
-      return;
-    }
-    if (req.url === '/v4/users/me/profile') {
-      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({ profile: 'ok' }));
-      return;
-    }
-    if (req.url === '/v4/users/me/settings') {
-      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({ units: 'metric' }));
-      return;
-    }
-    res.writeHead(404, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({ error: 'not found' }));
-  });
-  await new Promise((resolve) => liveServer.listen(0, '127.0.0.1', resolve));
-  try {
-    const address = liveServer.address();
-    assert.ok(address && typeof address === 'object');
-    const liveDoctor = await spawnNode([
-      'dist/index.js',
-      'doctor',
-      '--live',
-      '--json',
-      '--home-dir',
-      dir
-    ], {
-      encoding: 'utf8',
-      env: {
-        PATH: process.env.PATH,
-        GOOGLE_HEALTH_API_BASE_URL: `http://127.0.0.1:${address.port}`
-      }
-    });
-    assert.equal(liveDoctor.status, 0, liveDoctor.stderr);
-    const liveDoctorText = liveDoctor.stdout;
-    const liveDoctorPayload = JSON.parse(liveDoctorText);
-    assert.equal(liveDoctorPayload.live_check.requested, true);
-    assert.equal(liveDoctorPayload.live_check.api_reachable, true);
-    assert.equal(liveDoctorPayload.live_check.checks.identity.ok, true);
-    assert.equal(liveDoctorPayload.live_check.checks.profile.ok, true);
-    assert.equal(liveDoctorPayload.live_check.checks.settings.ok, true);
-    assert.doesNotMatch(liveDoctorText, /live-access-token/);
-    assert.doesNotMatch(liveDoctorText, /live-refresh-token/);
-  } finally {
-    liveServer.closeAllConnections?.();
-    await new Promise((resolve) => liveServer.close(resolve));
-  }
+  // Fork: the live doctor check against a local mock API was removed, because the fork no longer
+  // lets GOOGLE_HEALTH_API_BASE_URL redirect requests. scripts/fork-hardening-test.mjs covers that.
 
   console.log(JSON.stringify({ ok: true, cli_ux: true, doctor: true, status: true, auth_plan: true, setup: true }, null, 2));
 } finally {

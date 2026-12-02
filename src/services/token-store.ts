@@ -9,6 +9,21 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export const REFRESH_TOKEN_ENV_VAR = "GOOGLE_HEALTH_REFRESH_TOKEN";
+
+/**
+ * Fork: hosts such as Arc Relay recreate the container on every start and offer no volume, so the
+ * token file does not survive a restart. When no token file exists, a refresh token supplied in
+ * GOOGLE_HEALTH_REFRESH_TOKEN seeds the store. The client exchanges it for an access token on the
+ * first call and writes the result to the (ephemeral) token file as usual. A token file, when
+ * present, always wins over the environment.
+ */
+export function envRefreshTokenSeed(env: Record<string, string | undefined> = process.env): GoogleHealthTokenSet | null {
+  const refreshToken = env[REFRESH_TOKEN_ENV_VAR]?.trim();
+  if (!refreshToken) return null;
+  return { access_token: "", refresh_token: refreshToken, expires_at: 0 };
+}
+
 export class TokenStore {
   constructor(private readonly tokenPath: string) {}
 
@@ -21,7 +36,7 @@ export class TokenStore {
       const text = await fs.readFile(this.tokenPath, "utf8");
       return JSON.parse(text) as GoogleHealthTokenSet;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return envRefreshTokenSeed();
       throw error;
     }
   }

@@ -150,7 +150,7 @@ export function registerGoogleHealthTools(server: McpServer): void {
         title: hasToken ? "(done) Local token present — ready to read Google Health data" : "Run the OAuth dance",
         action: hasToken
           ? "Tokens stored under ~/.google-health-mcp/tokens.json. The connector will refresh automatically when needed."
-          : "Run `google-health-mcp-server auth` (or call google_health_get_auth_url + google_health_exchange_code from the agent). Open the URL, grant access, paste the code.",
+          : "Run `google-health-mcp-server auth --manual` on a machine with a browser, then give this server the token file or set GOOGLE_HEALTH_REFRESH_TOKEN.",
         done: hasToken,
       },
       {
@@ -199,45 +199,6 @@ export function registerGoogleHealthTools(server: McpServer): void {
       recommendation: payload.sample.google_health_wellness_context.recommendation,
     });
     return makeResponse(payload, response_format, markdown);
-  });
-
-  server.registerTool("google_health_get_auth_url", {
-    title: "Get Google Health OAuth URL",
-    description: "Generate a Google OAuth authorization URL for Google Health API. Use this first when no local token exists.",
-    inputSchema: AuthUrlInputSchema.shape,
-    outputSchema: AuthUrlOutputSchema.shape,
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-  }, async (params) => {
-    try {
-      const config = getConfig();
-      const { authUrl, codeVerifier } = new GoogleHealthClient(config).authUrl(params.state, params.scopes);
-      const output = {
-        auth_url: authUrl,
-        redirect_uri: config.redirectUri,
-        scopes: params.scopes?.length ? params.scopes : config.scopes,
-        code_verifier: codeVerifier,
-        next_step: "Open auth_url, approve access, then pass the returned code (or full redirect URL) AND code_verifier to google_health_exchange_code."
-      };
-      return makeResponse(output, params.response_format, bulletList("Google Health OAuth URL", output));
-    } catch (error) {
-      return makeError((error as Error).message);
-    }
-  });
-
-  server.registerTool("google_health_exchange_code", {
-    title: "Exchange Google Health OAuth Code",
-    description: "Exchange a Google OAuth authorization code for local tokens. Tokens are stored locally with 0600 permissions and are never returned. Gated: requires explicit user intent — agents must not call this autonomously.",
-    inputSchema: ExchangeCodeInputSchema.shape,
-    outputSchema: ExchangeCodeOutputSchema.shape,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
-  }, async (params) => {
-    try {
-      const result = await client().exchangeCode(params.code, params.code_verifier);
-      const output = { ...result, note: "Token values were stored locally and intentionally omitted from this response." };
-      return makeResponse(output, params.response_format, bulletList("Google Health OAuth Exchange", output));
-    } catch (error) {
-      return makeError((error as Error).message);
-    }
   });
 
   server.registerTool("google_health_get_identity", {
@@ -447,34 +408,6 @@ export function registerGoogleHealthTools(server: McpServer): void {
     return makeResponse(audit, response_format, bulletList("Google Health Privacy Audit", audit));
   });
 
-  server.registerTool("google_health_revoke_access", {
-    title: "Revoke Google Health OAuth Access",
-    description: "Revoke the current Google OAuth grant and delete the local token file. Use only when the user explicitly wants to disconnect Google Health. Gated: requires explicit user intent — agents must not call this autonomously.",
-    inputSchema: {
-      explicit_user_intent: z
-        .boolean()
-        .optional()
-        .describe("Must be true after the user explicitly asked to disconnect. Prevents agents from revoking autonomously."),
-      response_format: z.enum(["markdown", "json"]).default("markdown")
-    },
-    outputSchema: RevokeAccessOutputSchema.shape,
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
-  }, async ({ explicit_user_intent, response_format }) => {
-    try {
-      if (explicit_user_intent !== true) {
-        return makeError(
-          "USER_ACTION_REQUIRED: explicit_user_intent must be true to revoke access. Ask the user to confirm disconnect first."
-        );
-      }
-
-      const result = await client().revokeAccess();
-      const output = { ...result, note: "Google Health access was revoked and local tokens were removed. Re-authorize before future API calls." };
-      return makeResponse(output, response_format, bulletList("Google Health Access Revoked", output));
-    } catch (error) {
-      return makeError((error as Error).message);
-    }
-  });
-
   server.registerTool("google_health_daily_summary", {
     title: "Google Health Daily Summary",
     description: "Build a practical daily summary from Google Health rollups and reconciled streams when available. Read-only, beta, non-medical.",
@@ -551,60 +484,11 @@ export function registerGoogleHealthTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "google_health_profile_update",
-    {
-      title: "Update Delx Wellness Profile",
-      description:
-        "Persist a partial patch to ~/.delx-wellness/profile.json. Requires explicit_user_intent=true (otherwise returns USER_ACTION_REQUIRED). Rejects secret-like fields (oauth, token, secret, password, cookie, refresh, api_key, session) at write time. Use to record preferred name, goals, devices, training context, nutrition context, exercise preferences, agent preferences, and safety flags.",
-      inputSchema: {
-        patch: z.record(z.string(), z.unknown()).describe("Partial WellnessProfileDocument patch. Top-level keys: profile, goals, devices, training, nutrition, preferences, safety, notes."),
-        explicit_user_intent: z.boolean().optional().describe("Must be true to persist. Prevents accidental writes from agent inference."),
-        response_format: z.enum(["markdown", "json"]).default("markdown")
-      },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
-    },
-    async ({ patch, explicit_user_intent, response_format }) => {
-      try {
-        if (explicit_user_intent !== true) {
-          return makeResponse(
-            {
-              ok: false,
-              error: "USER_ACTION_REQUIRED",
-              message: "Profile update requires explicit_user_intent=true. Confirm with the user before persisting."
-            },
-            response_format,
-            bulletList("Delx Wellness Profile Update", {
-              ok: false,
-              error: "USER_ACTION_REQUIRED",
-              hint: "Set explicit_user_intent=true once the user has confirmed."
-            })
-          );
-        }
-        const updated = await updateProfile(patch as Partial<WellnessProfileDocument>);
-        const payload = {
-          ok: true,
-          profile: updated,
-          summary: buildProfileSummary(updated),
-          missing_critical: missingCriticalFields(updated),
-          storage_path: getProfilePath()
-        };
-        return makeResponse(payload, response_format, bulletList("Delx Wellness Profile Updated", {
-          summary: payload.summary,
-          missing_critical: payload.missing_critical,
-          storage_path: payload.storage_path
-        }));
-      } catch (error) {
-        return makeError((error as Error).message);
-      }
-    }
-  );
-
-  server.registerTool(
     "google_health_onboarding",
     {
       title: "Delx Wellness Onboarding Flow",
       description:
-        "Return the 11-question onboarding flow plus the current profile state and missing fields. Read-only — does NOT persist anything. Pair with google_health_profile_update once the user answers. Cross-connector: the same profile is shared by every Delx Wellness MCP (whoop, garmin, oura, fitbit, strava, polar, withings, apple-health, samsung-health, google-health, nourish, cycle-coach, cgm, air).",
+        "Return the 11-question onboarding flow plus the current profile state and missing fields. Read-only — does NOT persist anything. This build has no profile-update tool, so answers are not saved by the agent. Cross-connector: the same profile is shared by every Delx Wellness MCP (whoop, garmin, oura, fitbit, strava, polar, withings, apple-health, samsung-health, google-health, nourish, cycle-coach, cgm, air).",
       inputSchema: {
         locale: z.enum(["en", "pt-BR"]).optional().describe("Onboarding locale. Defaults to en."),
         response_format: z.enum(["markdown", "json"]).default("markdown")

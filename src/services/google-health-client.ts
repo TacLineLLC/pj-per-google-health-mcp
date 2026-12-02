@@ -12,7 +12,7 @@ import {
 } from "../constants.js";
 import type { GoogleHealthConfig, GoogleHealthTokenSet } from "../types.js";
 import { NUTRITION_DATA_TYPE } from "./google-v4-nutrition-datapoint.js";
-import { disabledCacheStatus, GoogleHealthCache, type CacheStatus } from "./cache.js";
+import { disabledCacheStatus, type CacheStatus } from "./cache.js";
 import { fetchWithCache, getCacheStats } from "./http-cache.js";
 import { resolveDate, type TodayContext } from "./dates.js";
 import { fetchWithRetry } from "./http-retry.js";
@@ -76,7 +76,6 @@ function base64UrlEncode(buffer: Buffer): string {
 
 export class GoogleHealthClient {
   private readonly tokenStore: TokenStore;
-  private cache?: GoogleHealthCache;
 
   constructor(private readonly config: GoogleHealthConfig) {
     this.tokenStore = new TokenStore(config.tokenPath);
@@ -276,9 +275,11 @@ export class GoogleHealthClient {
 
   private async getValidToken(): Promise<GoogleHealthTokenSet> {
     const tokens = await this.tokenStore.read();
-    if (!tokens?.access_token) {
-      throw new Error("Google Health token not found. Run google-health-mcp-server auth, or use google_health_get_auth_url then google_health_exchange_code.");
+    if (!tokens?.access_token && !tokens?.refresh_token) {
+      throw new Error("Google Health token not found. Run google-health-mcp-server auth on a machine with a browser, then set GOOGLE_HEALTH_REFRESH_TOKEN or provide the token file.");
     }
+    // Fork: a refresh token seeded from GOOGLE_HEALTH_REFRESH_TOKEN has no access token yet.
+    if (!tokens.access_token) return this.refreshToken(true);
     const expiresAt = tokens.expires_at ?? 0;
     const shouldRefresh = Boolean(tokens.refresh_token && expiresAt && expiresAt - Math.floor(Date.now() / 1000) < 300);
     return shouldRefresh ? this.refreshToken(false) : tokens;
@@ -351,11 +352,6 @@ export class GoogleHealthClient {
       throw new Error(`Google Health API HTTP ${response.status}: ${redactErrorMessage(details || response.statusText)}`);
     }
     return payload ?? {};
-  }
-
-  private getCache(): GoogleHealthCache {
-    this.cache ??= new GoogleHealthCache(this.config.cachePath);
-    return this.cache;
   }
 
   private async fetchWithRetry(url: string, init: RequestInit): Promise<Response> {
